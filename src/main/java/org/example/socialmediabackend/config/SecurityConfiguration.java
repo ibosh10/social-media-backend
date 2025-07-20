@@ -48,7 +48,7 @@ public class SecurityConfiguration {
                                 "/api/v1/posts/{postId:^\\d+$}",
                                 "/api/v1/posts/user/**",
                                 "/api/v1/posts"
-                                ).permitAll()
+                        ).permitAll()
                         .anyRequest().authenticated()
                 )
                 .sessionManagement(session -> session

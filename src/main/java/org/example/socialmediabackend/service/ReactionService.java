@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.example.socialmediabackend.dto.ReactionRequestDto;
 import org.example.socialmediabackend.dto.ReactionResponseDto;
 import org.example.socialmediabackend.exception.ResourceNotFoundException;
+import org.example.socialmediabackend.mapper.ReactionMapper;
 import org.example.socialmediabackend.model.Post;
 import org.example.socialmediabackend.model.PostReaction;
 import org.example.socialmediabackend.model.User;
@@ -24,7 +25,7 @@ public class ReactionService {
     private final PostReactionRepository reactionRepository;
     private final PostRepository postRepository;
     private final UserRepository userRepository;
-
+    private final ReactionMapper reactionMapper; // MapStruct mapper injection
 
     private User getUserFromUserDetails(UserDetails userDetails) {
         log.info("Getting user from UserDetails");
@@ -72,11 +73,9 @@ public class ReactionService {
                         reactionRequestDto.getReactionType(), post.getId(), currentUser.getEmail());
             }
         } else {
-            reaction = PostReaction.builder()
-                    .post(post)
-                    .user(currentUser)
-                    .reactionType(reactionRequestDto.getReactionType())
-                    .build();
+            reaction = reactionMapper.toPostReaction(reactionRequestDto);
+            reaction.setPost(post); // Set separately as it's ignored in mapping
+            reaction.setUser(currentUser); // Set separately as it's ignored in mapping
             log.info("Added new {} reaction on post: {} by user: {}",
                     reactionRequestDto.getReactionType(), post.getId(), currentUser.getEmail());
         }
@@ -113,12 +112,12 @@ public class ReactionService {
         Optional<PostReaction.ReactionType> userReaction = reactionRepository
                 .findReactionTypeByPostIdAndUserId(postId, userId);
 
-        ReactionResponseDto response = ReactionResponseDto.builder()
-                .postId(postId)
-                .likesCount(likesCount)
-                .dislikesCount(dislikesCount)
-                .userReaction(userReaction.orElse(null))
-                .build();
+        ReactionResponseDto response = reactionMapper.toReactionResponseDto(
+                postId,
+                likesCount,
+                dislikesCount,
+                userReaction.orElse(null)
+        );
 
         log.info("Successfully retrieved reaction counts for post ID: {} (likes: {}, dislikes: {}, user reaction: {})",
                 postId, likesCount, dislikesCount, userReaction.orElse(null));

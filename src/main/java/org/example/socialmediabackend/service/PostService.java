@@ -9,10 +9,14 @@ import org.example.socialmediabackend.dto.PostResponseDto;
 import org.example.socialmediabackend.dto.UpdatePostDto;
 import org.example.socialmediabackend.exception.ResourceNotFoundException;
 import org.example.socialmediabackend.exception.UnauthorizedAccessException;
+import org.example.socialmediabackend.mapper.PostMapper;
 import org.example.socialmediabackend.model.Post;
+import org.example.socialmediabackend.model.PostReaction;
 import org.example.socialmediabackend.model.User;
+import org.example.socialmediabackend.repository.PostReactionRepository;
 import org.example.socialmediabackend.repository.PostRepository;
 import org.example.socialmediabackend.repository.UserRepository;
+import org.example.socialmediabackend.util.PaginationUtil;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -20,6 +24,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -28,6 +33,9 @@ import java.util.stream.Collectors;
 public class PostService {
     private final PostRepository postRepository;
     private final UserRepository userRepository;
+    private final PostReactionRepository reactionRepository;
+    private final PostMapper postMapper;
+    private final PaginationUtil paginationUtil;
 
     @Transactional
     public PostResponseDto createPost(CreatePostDto createPostDto, UserDetails userDetails) {
@@ -35,14 +43,12 @@ public class PostService {
 
         User author = getUserFromUserDetails(userDetails);
 
-        Post post = Post.builder()
-                .caption(createPostDto.getCaption())
-                .place(createPostDto.getPlace())
-                .author(author)
-                .build();
+        Post post = postMapper.toPost(createPostDto);
+        post.setAuthor(author);
 
         Post savedPost = postRepository.save(post);
-        PostResponseDto response = PostResponseDto.fromPost(savedPost);
+
+        PostResponseDto response = getPostWithReactions(savedPost, author);
 
         log.info("Successfully created post with ID: {} by user: {}", savedPost.getId(), author.getEmail());
         return response;
@@ -54,7 +60,13 @@ public class PostService {
         Post post = postRepository.findById(postId)
                 .orElseThrow(() -> new ResourceNotFoundException("Post not found with ID: " + postId));
 
-        PostResponseDto response = PostResponseDto.fromPost(post);
+        PostResponseDto response = postMapper.toPostResponseDto(post);
+
+        long likesCount = reactionRepository.countLikesByPostId(postId);
+        long dislikesCount = reactionRepository.countDislikesByPostId(postId);
+        response.setLikesCount(likesCount);
+        response.setDislikesCount(dislikesCount);
+
         log.info("Successfully retrieved post with ID: {}", postId);
         return response;
     }
@@ -66,17 +78,17 @@ public class PostService {
         Page<Post> postPage = postRepository.findAllByOrderByCreatedAtDesc(pageable);
 
         List<PostResponseDto> postDtos = postPage.getContent().stream()
-                .map(PostResponseDto::fromPost)
+                .map(post -> {
+                    PostResponseDto dto = postMapper.toPostResponseDto(post);
+                    long likesCount = reactionRepository.countLikesByPostId(post.getId());
+                    long dislikesCount = reactionRepository.countDislikesByPostId(post.getId());
+                    dto.setLikesCount(likesCount);
+                    dto.setDislikesCount(dislikesCount);
+                    return dto;
+                })
                 .collect(Collectors.toList());
 
-        PaginatedResponseDto<PostResponseDto> response = new PaginatedResponseDto<>(
-                postDtos,
-                postPage.getNumber(),
-                postPage.getSize(),
-                postPage.getTotalElements(),
-                postPage.getTotalPages(),
-                postPage.isLast()
-        );
+        PaginatedResponseDto<PostResponseDto> response = paginationUtil.createPaginatedResponse(postPage, postDtos);
 
         log.info("Successfully retrieved {} posts (total: {})", postDtos.size(), postPage.getTotalElements());
         return response;
@@ -92,17 +104,18 @@ public class PostService {
         Page<Post> postPage = postRepository.findByAuthorOrderByCreatedAtDesc(user, pageable);
 
         List<PostResponseDto> postDtos = postPage.getContent().stream()
-                .map(PostResponseDto::fromPost)
+                .map(post -> {
+                    PostResponseDto dto = postMapper.toPostResponseDto(post);
+                    // Add reaction counts
+                    long likesCount = reactionRepository.countLikesByPostId(post.getId());
+                    long dislikesCount = reactionRepository.countDislikesByPostId(post.getId());
+                    dto.setLikesCount(likesCount);
+                    dto.setDislikesCount(dislikesCount);
+                    return dto;
+                })
                 .collect(Collectors.toList());
 
-        PaginatedResponseDto<PostResponseDto> response = new PaginatedResponseDto<>(
-                postDtos,
-                postPage.getNumber(),
-                postPage.getSize(),
-                postPage.getTotalElements(),
-                postPage.getTotalPages(),
-                postPage.isLast()
-        );
+        PaginatedResponseDto<PostResponseDto> response = paginationUtil.createPaginatedResponse(postPage, postDtos);
 
         log.info("Successfully retrieved {} posts for user: {} (total: {})",
                 postDtos.size(), userEmail, postPage.getTotalElements());
@@ -118,17 +131,10 @@ public class PostService {
         Page<Post> feedPosts = postRepository.findPostsFromFollowedUsers(currentUser.getId(), pageable);
 
         List<PostResponseDto> postDtos = feedPosts.getContent().stream()
-                .map(PostResponseDto::fromPost)
+                .map(post -> getPostWithReactions(post, currentUser))
                 .collect(Collectors.toList());
 
-        PaginatedResponseDto<PostResponseDto> response = new PaginatedResponseDto<>(
-                postDtos,
-                feedPosts.getNumber(),
-                feedPosts.getSize(),
-                feedPosts.getTotalElements(),
-                feedPosts.getTotalPages(),
-                feedPosts.isLast()
-        );
+        PaginatedResponseDto<PostResponseDto> response = paginationUtil.createPaginatedResponse(feedPosts, postDtos);
 
         log.info("Successfully retrieved {} feed posts for user: {} (total: {})",
                 postDtos.size(), currentUser.getEmail(), feedPosts.getTotalElements());
@@ -144,17 +150,10 @@ public class PostService {
         Page<Post> explorePosts = postRepository.findPostsExcludingUser(currentUser.getId(), pageable);
 
         List<PostResponseDto> postDtos = explorePosts.getContent().stream()
-                .map(PostResponseDto::fromPost)
+                .map(post -> getPostWithReactions(post, currentUser))
                 .collect(Collectors.toList());
 
-        PaginatedResponseDto<PostResponseDto> response = new PaginatedResponseDto<>(
-                postDtos,
-                explorePosts.getNumber(),
-                explorePosts.getSize(),
-                explorePosts.getTotalElements(),
-                explorePosts.getTotalPages(),
-                explorePosts.isLast()
-        );
+        PaginatedResponseDto<PostResponseDto> response = paginationUtil.createPaginatedResponse(explorePosts, postDtos);
 
         log.info("Successfully retrieved {} explore posts for user: {} (total: {})",
                 postDtos.size(), currentUser.getEmail(), explorePosts.getTotalElements());
@@ -175,16 +174,10 @@ public class PostService {
             throw new UnauthorizedAccessException("You are not authorized to update this post");
         }
 
-        if (updatePostDto.getCaption() != null) {
-            post.setCaption(updatePostDto.getCaption());
-        }
-
-        if (updatePostDto.getPlace() != null) {
-            post.setPlace(updatePostDto.getPlace());
-        }
+        postMapper.updatePostFromDto(updatePostDto, post);
 
         Post updatedPost = postRepository.save(post);
-        PostResponseDto response = PostResponseDto.fromPost(updatedPost);
+        PostResponseDto response = getPostWithReactions(updatedPost, currentUser);
 
         log.info("Successfully updated post with ID: {} by user: {}", updatedPost.getId(), currentUser.getEmail());
         return response;
@@ -217,6 +210,22 @@ public class PostService {
         log.info("Post ownership check result for post ID {} and user {}: {}",
                 postId, currentUser.getEmail(), isOwner);
         return isOwner;
+    }
+
+
+    private PostResponseDto getPostWithReactions(Post post, User user) {
+        long likesCount = reactionRepository.countLikesByPostId(post.getId());
+        long dislikesCount = reactionRepository.countDislikesByPostId(post.getId());
+
+        Optional<PostReaction.ReactionType> userReaction =
+                reactionRepository.findReactionTypeByPostIdAndUserId(post.getId(), user.getId());
+
+        return postMapper.toPostResponseDtoWithReactions(
+                post,
+                likesCount,
+                dislikesCount,
+                userReaction.orElse(null)
+        );
     }
 
     private User getUserFromUserDetails(UserDetails userDetails) {

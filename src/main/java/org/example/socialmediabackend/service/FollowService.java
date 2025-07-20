@@ -9,19 +9,20 @@ import org.example.socialmediabackend.dto.UserProfileDto;
 import org.example.socialmediabackend.dto.UserProfileWithFollowDto;
 import org.example.socialmediabackend.exception.ResourceNotFoundException;
 import org.example.socialmediabackend.exception.UnauthorizedAccessException;
+import org.example.socialmediabackend.mapper.FollowMapper;
+import org.example.socialmediabackend.mapper.UserMapper;
 import org.example.socialmediabackend.model.Follow;
 import org.example.socialmediabackend.model.User;
 import org.example.socialmediabackend.repository.FollowRepository;
 import org.example.socialmediabackend.repository.UserRepository;
+import org.example.socialmediabackend.util.PaginationUtil;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -29,6 +30,9 @@ import java.util.stream.Collectors;
 public class FollowService {
     private final FollowRepository followRepository;
     private final UserRepository userRepository;
+    private final UserMapper userMapper;
+    private final FollowMapper followMapper;
+    private final PaginationUtil paginationUtil;
 
     private User getUserFromUserDetails(UserDetails userDetails) {
         log.info("Getting user from UserDetails");
@@ -111,21 +115,10 @@ public class FollowService {
 
         Page<User> followers = followRepository.findFollowers(targetUser, pageable);
 
-        List<UserProfileDto> followerDtos = followers.getContent().stream()
-                .map(UserProfileDto::fromUser)
-                .collect(Collectors.toList());
-
-        PaginatedResponseDto<UserProfileDto> response = new PaginatedResponseDto<>(
-                followerDtos,
-                followers.getNumber(),
-                followers.getSize(),
-                followers.getTotalElements(),
-                followers.getTotalPages(),
-                followers.isLast()
-        );
+        PaginatedResponseDto<UserProfileDto> response = paginationUtil.mapPage(followers, userMapper::toUserProfileDto);
 
         log.info("Successfully retrieved {} followers for user: {} (total: {})",
-                followerDtos.size(), userEmail, followers.getTotalElements());
+                response.getContent().size(), userEmail, followers.getTotalElements());
         return response;
     }
 
@@ -137,21 +130,11 @@ public class FollowService {
 
         Page<User> following = followRepository.findFollowing(targetUser, pageable);
 
-        List<UserProfileDto> followingDtos = following.getContent().stream()
-                .map(UserProfileDto::fromUser)
-                .collect(Collectors.toList());
-
-        PaginatedResponseDto<UserProfileDto> response = new PaginatedResponseDto<>(
-                followingDtos,
-                following.getNumber(),
-                following.getSize(),
-                following.getTotalElements(),
-                following.getTotalPages(),
-                following.isLast()
-        );
+        // Use PaginationUtil to map and create response
+        PaginatedResponseDto<UserProfileDto> response = paginationUtil.mapPage(following, userMapper::toUserProfileDto);
 
         log.info("Successfully retrieved {} following users for user: {} (total: {})",
-                followingDtos.size(), userEmail, following.getTotalElements());
+                response.getContent().size(), userEmail, following.getTotalElements());
         return response;
     }
 
@@ -170,11 +153,8 @@ public class FollowService {
         long followerCount = followRepository.countByFollowing(targetUser);
         long followingCount = followRepository.countByFollower(targetUser);
 
-        FollowStatsDto stats = FollowStatsDto.builder()
-                .followerCount(followerCount)
-                .followingCount(followingCount)
-                .isFollowing(isFollowing)
-                .build();
+
+        FollowStatsDto stats = followMapper.toFollowStatsDto(followerCount, followingCount, isFollowing);
 
         log.info("Successfully retrieved follow stats for user: {} (followers: {}, following: {}, isFollowing: {})",
                 userEmail, followerCount, followingCount, isFollowing);
@@ -187,7 +167,7 @@ public class FollowService {
         User targetUser = getUserByEmail(userEmail);
         FollowStatsDto followStats = getFollowStats(userEmail, currentUserDetails);
 
-        UserProfileWithFollowDto profile = UserProfileWithFollowDto.fromUserAndStats(targetUser, followStats);
+        UserProfileWithFollowDto profile = userMapper.toUserProfileWithFollowDto(targetUser, followStats);
 
         log.info("Successfully retrieved user profile with follow stats for user: {}", userEmail);
         return profile;

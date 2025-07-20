@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.example.socialmediabackend.dto.*;
+import org.example.socialmediabackend.mapper.UserMapper;
 import org.example.socialmediabackend.model.User;
 import org.example.socialmediabackend.dto.LoginResponse;
 import org.example.socialmediabackend.service.AuthenticationService;
@@ -18,12 +19,16 @@ import org.springframework.web.bind.annotation.*;
 public class AuthenticationController {
     private final JwtService jwtService;
     private final AuthenticationService authenticationService;
+    private final UserMapper userMapper;
 
     @PostMapping("/register")
     public ResponseEntity<ApiResponse<UserProfileDto>> register(@Valid @RequestBody RegisterUserDto registerUserDto) {
         log.info("Register user API is called, request: {}", registerUserDto);
         User registeredUser = authenticationService.signup(registerUserDto);
-        UserProfileDto userProfile = UserProfileDto.fromUser(registeredUser);
+
+        // Use MapStruct instead of static fromUser method
+        UserProfileDto userProfile = userMapper.toUserProfileDto(registeredUser);
+
         log.info("User registered successfully, email: {}", registeredUser.getEmail());
         return ResponseEntity.ok(ApiResponse.success("User registered successfully", userProfile));
     }

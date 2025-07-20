@@ -19,15 +19,4 @@ public class UserProfileDto {
     private String bio;
     private String profilePictureUrl;
 
-    public static UserProfileDto fromUser(User user) {
-        return UserProfileDto.builder()
-                .id(user.getId())
-                .username(user.getUsername())
-                .email(user.getEmail())
-                .firstName(user.getFirstName())
-                .lastName(user.getLastName())
-                .bio(user.getBio())
-                .profilePictureUrl(user.getProfilePictureUrl())
-                .build();
-    }
 }

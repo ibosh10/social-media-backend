@@ -7,8 +7,11 @@ import org.example.socialmediabackend.dto.UpdateProfileRequest;
 import org.example.socialmediabackend.dto.UserProfileDto;
 import org.example.socialmediabackend.exception.ResourceNotFoundException;
 import org.example.socialmediabackend.exception.UnauthorizedAccessException;
+import org.example.socialmediabackend.mapper.PaginatedMapper;
+import org.example.socialmediabackend.mapper.UserMapper;
 import org.example.socialmediabackend.model.User;
 import org.example.socialmediabackend.repository.UserRepository;
+import org.example.socialmediabackend.util.PaginationUtil;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -18,14 +21,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserService {
     private final UserRepository userRepository;
-
+    private final UserMapper userMapper;
+    private final PaginatedMapper paginatedMapper;
+    private final PaginationUtil paginationUtil; // Alternative approach
 
     public List<User> allUsers() {
         log.info("Getting all users");
@@ -43,7 +47,7 @@ public class UserService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
-        UserProfileDto profile = UserProfileDto.fromUser(user);
+        UserProfileDto profile = userMapper.toUserProfileDto(user);
         log.info("Successfully retrieved user profile for email: {}", email);
         return profile;
     }
@@ -57,7 +61,7 @@ public class UserService {
         }
 
         User user = getUserFromUserDetails(userDetails);
-        UserProfileDto profile = UserProfileDto.fromUser(user);
+        UserProfileDto profile = userMapper.toUserProfileDto(user);
 
         log.info("Successfully retrieved current user profile for user: {}", user.getEmail());
         return profile;
@@ -74,33 +78,10 @@ public class UserService {
 
         User user = getUserFromUserDetails(userDetails);
 
-        if (updateRequest.getUsername() != null && !updateRequest.getUsername().isEmpty()) {
-            user.setUsername(updateRequest.getUsername());
-            log.info("Updated username for user: {}", user.getEmail());
-        }
-
-        if (updateRequest.getFirstName() != null && !updateRequest.getFirstName().isEmpty()) {
-            user.setFirstName(updateRequest.getFirstName());
-            log.info("Updated first name for user: {}", user.getEmail());
-        }
-
-        if (updateRequest.getLastName() != null && !updateRequest.getLastName().isEmpty()) {
-            user.setLastName(updateRequest.getLastName());
-            log.info("Updated last name for user: {}", user.getEmail());
-        }
-
-        if (updateRequest.getBio() != null) {
-            user.setBio(updateRequest.getBio());
-            log.info("Updated bio for user: {}", user.getEmail());
-        }
-
-        if (updateRequest.getProfilePictureUrl() != null) {
-            user.setProfilePictureUrl(updateRequest.getProfilePictureUrl());
-            log.info("Updated profile picture URL for user: {}", user.getEmail());
-        }
+        userMapper.updateUserFromRequest(updateRequest, user);
 
         User updatedUser = userRepository.save(user);
-        UserProfileDto profile = UserProfileDto.fromUser(updatedUser);
+        UserProfileDto profile = userMapper.toUserProfileDto(updatedUser);
 
         log.info("Successfully updated user profile for user: {}", updatedUser.getEmail());
         return profile;
@@ -130,22 +111,11 @@ public class UserService {
 
         Pageable pageable = PageRequest.of(pageNumber, pageSize);
         Page<User> userPage = userRepository.searchUsers(firstName, lastName, username, pageable);
+        PaginatedResponseDto<UserProfileDto> response = paginationUtil.mapPage(userPage, userMapper::toUserProfileDto);
 
-        List<UserProfileDto> userDtos = userPage.getContent().stream()
-                .map(UserProfileDto::fromUser)
-                .collect(Collectors.toList());
-
-        PaginatedResponseDto<UserProfileDto> response = new PaginatedResponseDto<>(
-                userDtos,
-                userPage.getNumber(),
-                userPage.getSize(),
-                userPage.getTotalElements(),
-                userPage.getTotalPages(),
-                userPage.isLast()
-        );
 
         log.info("Successfully found {} users matching search criteria (total: {})",
-                userDtos.size(), userPage.getTotalElements());
+                response.getContent().size(), userPage.getTotalElements());
         return response;
     }
 
